@@ -1,29 +1,32 @@
-# All My Medias Bot
+# All My Medias Bot — V5
 
-A public Telegram bot for media spoiler and conversion.
+Public Telegram media spoiler and converter bot.
 
 ## Features
-- `/blur`: spoiler Telegram photos, videos, and animations using Telegram `file_id`.
-- `/desah`: convert uploaded audio/video or supported public URLs to OGG/OPUS voice notes.
-- `/livesex`: convert uploaded videos or supported public URLs to circular Telegram video notes.
+- `/bokep`: download supported public video URLs as MP4.
+- `/desah`: convert uploaded audio/video or supported public URLs to OGG/OPUS Voice Notes.
+- `/livesex`: convert uploaded videos or supported public URLs to circular Video Notes, with a With Sound / Mute choice.
 - `/motion`: convert uploaded videos or supported public URLs to GIF.
-- `/start` and `/menu`: interactive inline keyboard.
-- Slash commands are available for each feature.
+- `/blur`: apply Telegram's native spoiler effect to photos, videos, and animations.
+- `/start` and `/menu`: interactive inline menu.
+- `/help`: Prairie, I'm Lost guide.
 
-## Railway deployment
-1. Push `main.py`, `requirements.txt`, and `Dockerfile` to the root of a GitHub repository.
-2. Create a Railway project from that GitHub repository.
-3. Add `BOT_TOKEN` in Railway > service > Variables.
-4. Deploy. Railway will use the Dockerfile, which installs FFmpeg and Python dependencies.
+## Deploy on Railway
+1. Put `main.py`, `requirements.txt`, and `Dockerfile` in the repository root.
+2. Connect the repository to your existing Railway service.
+3. Set `BOT_TOKEN` in Railway Variables.
+4. Deploy using the included Dockerfile.
 
 ## Optional environment variables
-- `MAX_DOWNLOAD_MB`: maximum input/download size in MB (default 100).
-- `MAX_MEDIA_SECONDS`: maximum video-note output duration in seconds (default 60).
-- `MAX_GIF_SECONDS`: maximum GIF output duration in seconds (default 15).
+- `MAX_DOWNLOAD_MB` (default 100)
+- `MAX_VIDEO_NOTE_SECONDS` (default 60)
+- `MAX_GIF_SECONDS` (default 15)
 
-## Important notes
-- Conversion downloads files to temporary server storage. Temporary files are deleted after each job.
-- Blur reuses Telegram `file_id`; no manual download to the user's device is required.
-- URL conversion uses yt-dlp and only works for sources it supports and can access. It does not bypass logins, paywalls, DRM, private-account restrictions, or other access controls.
-- Use only media you have permission to download and process.
-- Video notes are center-cropped to a square. GIF conversion is limited to 15 seconds by default to control file size.
+## Important implementation notes
+- URL fetching uses yt-dlp and only works with supported public sources accessible without bypassing access controls.
+- Temporary conversion/download files are deleted after each job.
+- Blur reuses Telegram file IDs and does not download the media to the user's device.
+- Video Note sound is encoded as AAC when With Sound is selected. Telegram client playback compatibility should be tested after deployment; Mute Version is also available.
+- Telegram Bot API file-size and media constraints apply. App-side limits do not override Telegram's limits.
+- This bot does not bypass logins, paywalls, DRM, private-account restrictions, or other access controls.
+- Users should only process media they own or have permission to download and share. Intimate content is for consenting adults only.
