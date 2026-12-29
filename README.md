@@ -1,35 +1,59 @@
-# MyMedias Bot
+# All My Medias Bot — V5.3 X Rebuild
 
-Public Telegram media spoiler and converter bot (strictly for roleplay purposes).
+Telegram media converter/downloader. Built for Railway using Docker.
 
-## Features
-- `/bokep`: download supported public video URLs as MP4 with selectable 360p, 480p, 720p, or best-available quality, either full-length or cropped using a user-selected start and end time.
-- `/desah`: convert uploaded audio/video or supported public URLs to OGG/OPUS Voice Notes.
-- `/livesex`: convert uploaded videos or supported public URLs to circular Video Notes (maximum 60 seconds), with a With Sound / Mute choice.
-- `/motion`: convert uploaded videos or supported public URLs to GIF.
-- `/blur`: apply Telegram's native spoiler effect to photos, videos, and animations.
-- `/start` and `/menu`: interactive inline menu.
-- `/help`: Prairie, I'm Lost guide.
+## What's new in V5.3
 
-## Deploy on Railway
-1. Put `main.py`, `requirements.txt`, and `Dockerfile` in the repository root.
-2. Connect the repository to your existing Railway service.
-3. Set `BOT_TOKEN` in Railway Variables.
-4. Deploy using the included Dockerfile.
+### X downloader: multi-engine extraction
 
-## Optional environment variables
-- `MAX_DOWNLOAD_MB` (default 100)
-- `MAX_VIDEO_NOTE_SECONDS` (default 60)
-- `MAX_GIF_SECONDS` (default 15)
+For X/Twitter URLs, the bot now tries these engines in order:
 
-## Important implementation notes
-- URL fetching uses yt-dlp and only works with supported public sources accessible without bypassing access controls.
-- Temporary conversion/download files are deleted after each job.
-- Blur reuses Telegram file IDs and does not download the media to the user's device.
-- Video Note sound is encoded as AAC when With Sound is selected. Telegram client playback compatibility should be tested after deployment; Mute Version is also available.
-- Telegram Bot API file-size and media constraints apply. App-side limits do not override Telegram's limits.
-- This bot does not bypass logins, paywalls, DRM, private-account restrictions, or other access controls.
-- Users should only process media they own or have permission to download and share. Intimate content is for consenting adults only.
+1. **FxTwitter API v2 direct media** — reads the post metadata and selects an available MP4 variant by requested resolution/bitrate.
+2. **gallery-dl fallback** — configured to include retweets and quoted posts, and to hand video streams to yt-dlp when needed.
+3. **yt-dlp fallback** — uses the current stable release and retries extractor, HTTP, and fragmented downloads.
 
-## MP4 crop input
-After sending a supported public video URL in `/bokep`, choose the resolution (360p, 480p, 720p, or Best Available), then choose **Full Video** or **Crop a Clip**. For cropping, send `START-END`, for example `00:30-01:45` (minutes:seconds), `01:02:10-01:03:20` (hours:minutes:seconds), or `45-105` (seconds). The bot checks the selected range against the source duration and exports the selected segment as MP4.
+For non-X public URLs, yt-dlp remains the general-purpose downloader.
+
+The X extractor supports public posts where the upstream service exposes accessible media. It cannot guarantee every X post: private, deleted, age/region-restricted, login-only, DRM-protected, unavailable, or rate-limited content may still fail. Reposts/quotes are attempted through gallery-dl, but upstream API changes can affect coverage.
+
+### Other retained features
+
+- Bokep: MP4 download, resolution choices, full video or time-range crop.
+- Desah: audio extraction to Telegram voice note.
+- Live Sex: video to circular Telegram Video Note (maximum 60 seconds).
+- Motion: video to GIF.
+- Blur: Telegram spoiler effect for supported uploaded media.
+
+## Railway deployment
+
+1. Replace the project files in GitHub with the contents of this folder.
+2. In Railway, set `BOT_TOKEN` to the fresh token from BotFather.
+3. Ensure the Railway service has **one replica/instance only** because this bot uses Telegram long polling. Multiple instances with the same token cause `409 Conflict` polling errors.
+4. Redeploy and wait for the deployment to become active.
+
+Do not put the Telegram bot token in source code, README, logs, or chat messages. Keep it only in Railway Variables.
+
+## Environment variables
+
+- `BOT_TOKEN` — required.
+- `MAX_DOWNLOAD_MB` — maximum download size; default `100`.
+- `MAX_VIDEO_NOTE_SECONDS` — Video Note duration; default `60`.
+- `MAX_GIF_SECONDS` — GIF duration; default `15`.
+
+## Runtime
+
+- Python 3.12
+- FFmpeg / ffprobe
+- python-telegram-bot
+- httpx
+- yt-dlp 2026.12.12
+- gallery-dl 1.32.23
+
+Temporary media is stored in temporary directories and removed after processing.
+
+## Notes
+
+- Resolution selection is a maximum-height preference, not a guarantee that X provides that exact resolution.
+- Direct X media extraction prefers MP4 variants; HLS or unusual streams fall through to gallery-dl/yt-dlp.
+- Crop happens after the source media is downloaded.
+- Only download and share content you own or are authorized to access. The bot does not bypass authentication, privacy settings, DRM, or access controls.

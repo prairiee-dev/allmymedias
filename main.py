@@ -1,10 +1,13 @@
 import asyncio
 import logging
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
+
+import httpx
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -345,33 +348,211 @@ async def run_command(*args: str, timeout: int = 360) -> None:
         )
 
 
+def extract_x_post_id(url: str) -> str | None:
+    match = re.search(r"(?:twitter\.com|x\.com|fixupx\.com|fxtwitter\.com)/[^/?#]+/status(?:es)?/(\d+)", url, re.I)
+    if not match:
+        match = re.search(r"(?:twitter\.com|x\.com)/i/web/status/(\d+)", url, re.I)
+    return match.group(1) if match else None
+
+
+def _walk_status_objects(value):
+    """Yield nested post objects that may hold quoted/reposted media."""
+    if not isinstance(value, dict):
+        return
+    yield value
+    for key in ("quote", "retweeted_status", "repost", "quoted_status", "original"):
+        child = value.get(key)
+        if isinstance(child, dict) and child.get("type") != "tombstone":
+            yield from _walk_status_objects(child)
+
+
+def _fx_video_formats(payload: dict) -> list[dict]:
+    status = payload.get("status") or {}
+    found = []
+    seen = set()
+    for post in _walk_status_objects(status):
+        media = post.get("media") or {}
+        videos = list(media.get("videos") or [])
+        for item in (media.get("all") or []):
+            if isinstance(item, dict) and str(item.get("type", "")).lower() in {"video", "gif"}:
+                videos.append(item)
+        for video in videos:
+            if not isinstance(video, dict):
+                continue
+            formats = video.get("formats") or []
+            if isinstance(formats, list):
+                for fmt in formats:
+                    if not isinstance(fmt, dict):
+                        continue
+                    url = fmt.get("url")
+                    container = str(fmt.get("container") or "").lower()
+                    if url and (container == "mp4" or ".mp4" in str(url).lower()):
+                        key = str(url)
+                        if key not in seen:
+                            seen.add(key)
+                            found.append({**fmt, "url": key})
+            direct = video.get("url")
+            if direct and ".mp4" in str(direct).lower() and str(direct) not in seen:
+                seen.add(str(direct))
+                found.append({
+                    "url": str(direct),
+                    "height": video.get("height") or 0,
+                    "bitrate": 0,
+                    "container": "mp4",
+                })
+    return found
+
+
+async def _download_stream(url: str, destination: Path) -> None:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+        "Referer": "https://x.com/",
+    }
+    total = 0
+    timeout = httpx.Timeout(60.0, connect=20.0)
+    async with httpx.AsyncClient(follow_redirects=True, timeout=timeout, headers=headers) as client:
+        async with client.stream("GET", url) as response:
+            response.raise_for_status()
+            content_length = int(response.headers.get("content-length", "0") or 0)
+            if content_length and content_length > MAX_DOWNLOAD_BYTES:
+                raise RuntimeError(f"File-nya lebih dari batas {MAX_DOWNLOAD_MB} MB.")
+            with destination.open("wb") as output:
+                async for chunk in response.aiter_bytes(1024 * 256):
+                    total += len(chunk)
+                    if total > MAX_DOWNLOAD_BYTES:
+                        raise RuntimeError(f"File-nya melewati batas {MAX_DOWNLOAD_MB} MB.")
+                    output.write(chunk)
+    if total == 0:
+        destination.unlink(missing_ok=True)
+        raise RuntimeError("Server sumber mengirim file kosong.")
+
+
+async def download_x_via_fx(url: str, folder: Path, quality: str) -> Path:
+    post_id = extract_x_post_id(url)
+    if not post_id:
+        raise RuntimeError("ID post X tidak terbaca dari link.")
+    api_url = f"https://api.fxtwitter.com/2/status/{post_id}"
+    timeout = httpx.Timeout(30.0, connect=15.0)
+    async with httpx.AsyncClient(follow_redirects=True, timeout=timeout, headers={
+        "User-Agent": "AllMyMediasBot/5.3 (+https://x.com/)",
+        "Accept": "application/json",
+    }) as client:
+        response = await client.get(api_url)
+        response.raise_for_status()
+        payload = response.json()
+
+    if int(payload.get("code", response.status_code)) >= 400:
+        raise RuntimeError(f"FxTwitter API returned code {payload.get('code')}.")
+    formats = _fx_video_formats(payload)
+    if not formats:
+        raise RuntimeError("FxTwitter API tidak menemukan lampiran video MP4 pada post ini.")
+
+    limit = {"360": 360, "480": 480, "720": 720}.get(quality)
+    if limit:
+        eligible = [f for f in formats if int(f.get("height") or 0) <= limit]
+        chosen_pool = eligible or formats
+    else:
+        chosen_pool = formats
+    chosen = max(
+        chosen_pool,
+        key=lambda f: (int(f.get("height") or 0), int(f.get("bitrate") or 0), int(f.get("size") or 0)),
+    )
+    destination = folder / "source.mp4"
+    await _download_stream(chosen["url"], destination)
+    logger.info(
+        "X direct extractor succeeded: post_id=%s height=%s quality=%s bytes=%s",
+        post_id, chosen.get("height"), quality, destination.stat().st_size,
+    )
+    return destination
+
+
+async def download_x_via_gallery(url: str, folder: Path, quality: str) -> Path:
+    """Fallback extractor configured to include reposted and quoted post media."""
+    output_dir = folder / "gallery_fallback"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    await run_command(
+        "gallery-dl",
+        "--directory", str(output_dir),
+        "--filename", "{tweet_id}_{num}.{extension}",
+        "-o", "extractor.twitter.retweets=true",
+        "-o", "extractor.twitter.quoted=true",
+        "-o", "extractor.twitter.videos=ytdl",
+        "-o", "extractor.twitter.cards=ytdl",
+        url,
+        timeout=420,
+    )
+    videos = [p for p in output_dir.rglob("*") if p.is_file() and p.suffix.lower() in {".mp4", ".m4v", ".mov", ".mkv", ".webm"}]
+    if not videos:
+        raise RuntimeError("gallery-dl tidak menemukan file video.")
+    source = max(videos, key=lambda p: p.stat().st_size)
+    destination = folder / "source.mp4"
+    if source.suffix.lower() == ".mp4":
+        shutil.copy2(source, destination)
+    else:
+        await run_command(
+            FFMPEG_BIN, "-y", "-i", str(source), "-c:v", "libx264", "-c:a", "aac",
+            "-movflags", "+faststart", str(destination), timeout=420,
+        )
+    return destination
+
+
 async def download_from_url(url: str, folder: Path, quality: str = "best") -> Path:
     if not is_http_url(url):
         raise RuntimeError("Link-nya kurang tepat. Pakai URL yang diawali http:// atau https://.")
 
-    output_template = str(folder / "source.%(ext)s")
+    is_x = bool(extract_x_post_id(url)) or any(host in urlparse(url).netloc.lower() for host in ("x.com", "twitter.com"))
+    errors = []
+
+    if is_x:
+        try:
+            return await download_x_via_fx(url, folder, quality)
+        except Exception as error:
+            errors.append(f"FxTwitter: {error}")
+            logger.warning("FxTwitter extractor failed: %s", error)
+
+        try:
+            return await download_x_via_gallery(url, folder, quality)
+        except Exception as error:
+            errors.append(f"gallery-dl: {error}")
+            logger.warning("gallery-dl extractor failed: %s", error)
+
+    output_template = str(folder / "ytdlp-source.%(ext)s")
     quality_limit = {"360": 360, "480": 480, "720": 720}.get(quality)
     format_selector = (
-        f"bv*[height<={quality_limit}]+ba/b[height<={quality_limit}]"
+        f"bv*[height<={quality_limit}]+ba/b[height<={quality_limit}]/bv*+ba/b"
         if quality_limit else "bv*+ba/b"
     )
-    await run_command(
-        YTDLP_BIN,
-        "--no-playlist",
-        "--no-warnings",
-        "--restrict-filenames",
-        "--max-filesize", str(MAX_DOWNLOAD_BYTES),
-        "--socket-timeout", "20",
-        "--retries", "2",
-        "--merge-output-format", "mp4",
-        "-f", format_selector,
-        "--ffmpeg-location", FFMPEG_BIN,
-        "-o", output_template,
-        url,
-        timeout=420,
-    )
+    try:
+        await run_command(
+            YTDLP_BIN,
+            "--no-playlist",
+            "--no-warnings",
+            "--restrict-filenames",
+            "--max-filesize", str(MAX_DOWNLOAD_BYTES),
+            "--socket-timeout", "25",
+            "--retries", "3",
+            "--fragment-retries", "3",
+            "--extractor-retries", "3",
+            "--retry-sleep", "http:1:3",
+            "--merge-output-format", "mp4",
+            "-f", format_selector,
+            "--ffmpeg-location", FFMPEG_BIN,
+            "-o", output_template,
+            url,
+            timeout=480,
+        )
+    except Exception as error:
+        errors.append(f"yt-dlp: {error}")
+        if is_x:
+            logger.error("All X extractors failed: %s", " | ".join(errors))
+            raise RuntimeError(
+                "X belum berhasil memberikan file video. Sudah dicoba lewat FxTwitter, gallery-dl, "
+                "dan yt-dlp. Bisa jadi post tidak terbuka untuk extractor publik, X sedang membatasi "
+                "permintaan server, atau post tersebut tidak menyediakan video yang dapat diunduh."
+            ) from error
+        raise
 
-    candidates = [path for path in folder.glob("source.*") if path.is_file()]
+    candidates = [path for path in folder.glob("ytdlp-source.*") if path.is_file()]
     if not candidates:
         raise RuntimeError("Aku nggak nemu video yang bisa diambil dari link itu.")
 
@@ -384,7 +565,7 @@ async def download_from_url(url: str, folder: Path, quality: str = "best") -> Pa
         await run_command(
             FFMPEG_BIN, "-y", "-i", str(source),
             "-c:v", "libx264", "-c:a", "aac",
-            "-movflags", "+faststart", str(mp4_path),
+            "-movflags", "+faststart", str(mp4_path), timeout=420,
         )
         source = mp4_path
 
