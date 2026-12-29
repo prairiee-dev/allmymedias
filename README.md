@@ -1,8 +1,6 @@
-# All My Medias Bot — V5.3 X Rebuild
+# MyMedias
 
-Telegram media converter/downloader. Built for Railway using Docker.
-
-## What's new in V5.3
+Telegram media converter/downloader. Built for Railway using Docker (for roleplay purposes).
 
 ### X downloader: multi-engine extraction
 
