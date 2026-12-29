@@ -77,7 +77,7 @@ Send a video or provide a supported public URL.
 I'll crop it into a square and turn it into a Telegram Video Note.
 
 **A little heads-up:**
-• Output is limited to 60 seconds by default.
+• Video Notes can be up to 60 seconds. If processing fails, make sure your source video is no longer than 60 seconds.
 • The video is center-cropped into a square.
 • Choose With Sound or Mute before sending your media.
 
@@ -117,7 +117,7 @@ _Download public videos as MP4._
 
 Drop a supported public video URL, especially from X.
 
-I'll fetch the video and send it back as an MP4.
+You can download the full video as MP4 or choose a specific start and end time to crop a clip.
 
 **What works:**
 • Public X posts with accessible video.
@@ -182,6 +182,42 @@ def livesex_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
+def bokep_quality_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("360p", callback_data="bokepq:360"), InlineKeyboardButton("480p", callback_data="bokepq:480")],
+        [InlineKeyboardButton("720p", callback_data="bokepq:720"), InlineKeyboardButton("Best Available", callback_data="bokepq:best")],
+    ])
+
+
+def bokep_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("Full Video 📼", callback_data="bokep:full"),
+        InlineKeyboardButton("Crop a Clip ✂️", callback_data="bokep:crop"),
+    ]])
+
+
+def parse_timestamp(value: str) -> float:
+    value = value.strip()
+    if not value:
+        raise ValueError("Timestamp kosong.")
+    parts = value.split(":")
+    if not all(part.isdigit() for part in parts):
+        raise ValueError("Gunakan angka untuk timestamp.")
+    if len(parts) == 1:
+        return float(parts[0])
+    if len(parts) == 2:
+        minutes, seconds = map(int, parts)
+        if seconds >= 60:
+            raise ValueError("Bagian detik harus di bawah 60.")
+        return float(minutes * 60 + seconds)
+    if len(parts) == 3:
+        hours, minutes, seconds = map(int, parts)
+        if minutes >= 60 or seconds >= 60:
+            raise ValueError("Format jam:menit:detik tidak valid.")
+        return float(hours * 3600 + minutes * 60 + seconds)
+    raise ValueError("Format waktu tidak dikenali.")
+
+
 def is_http_url(value: str) -> bool:
     try:
         parsed = urlparse(value.strip())
@@ -226,6 +262,9 @@ async def select_mode(
 ) -> None:
     context.user_data["mode"] = mode
     context.user_data.pop("livesex_audio", None)
+    context.user_data.pop("bokep_url", None)
+    context.user_data.pop("bokep_waiting_range", None)
+    context.user_data.pop("bokep_quality", None)
 
     prompts = {
         "desah": (
@@ -237,6 +276,7 @@ async def select_mode(
             "Feeling a bit too expressive? :p\n\n"
             "Send or forward your video, or drop a public link. "
             "I'll turn it into a lovely little circular Video Note.\n\n"
+            "Video Notes can be up to 60 seconds. If it fails, make sure your video is no longer than 60 seconds.\n\n"
             "How would you like it, darling?"
         ),
         "motion": (
@@ -253,8 +293,8 @@ async def select_mode(
             "OHH, now we're talking. :p\n\n"
             "Kirim atau forward link bokepnya dulu, bb. Kalau dari X, lebih bagus lagi!\n\n"
             "Make sure the account is public, yaa. No private accounts, no login-required "
-            "links, and no inaccessible posts. Kalau link-nya bisa dibaca, cusss langsung "
-            "aku ambilin videonya dalam format MP4 buat kamu."
+            "links, and no inaccessible posts. Setelah link dikirim, kamu bisa pilih resolusi, "
+            "download full video, atau crop bagian tertentu menjadi MP4."
         ),
     }
 
@@ -305,11 +345,16 @@ async def run_command(*args: str, timeout: int = 360) -> None:
         )
 
 
-async def download_from_url(url: str, folder: Path) -> Path:
+async def download_from_url(url: str, folder: Path, quality: str = "best") -> Path:
     if not is_http_url(url):
         raise RuntimeError("Link-nya kurang tepat. Pakai URL yang diawali http:// atau https://.")
 
     output_template = str(folder / "source.%(ext)s")
+    quality_limit = {"360": 360, "480": 480, "720": 720}.get(quality)
+    format_selector = (
+        f"bv*[height<={quality_limit}]+ba/b[height<={quality_limit}]"
+        if quality_limit else "bv*+ba/b"
+    )
     await run_command(
         YTDLP_BIN,
         "--no-playlist",
@@ -319,7 +364,7 @@ async def download_from_url(url: str, folder: Path) -> Path:
         "--socket-timeout", "20",
         "--retries", "2",
         "--merge-output-format", "mp4",
-        "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/best",
+        "-f", format_selector,
         "--ffmpeg-location", FFMPEG_BIN,
         "-o", output_template,
         url,
@@ -428,6 +473,44 @@ async def convert_to_gif(source: Path, output: Path, folder: Path) -> None:
     )
 
 
+async def probe_duration(source: Path) -> float:
+    process = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(source),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await process.communicate()
+    if process.returncode != 0:
+        logger.warning("ffprobe failed: %s", stderr.decode("utf-8", errors="replace")[-1000:])
+        raise RuntimeError("Durasi video-nya nggak bisa dibaca.")
+    try:
+        return float(stdout.decode().strip())
+    except (TypeError, ValueError):
+        raise RuntimeError("Durasi video-nya nggak bisa dibaca.")
+
+
+async def crop_mp4(source: Path, output: Path, start: float, end: float) -> None:
+    if start < 0 or end <= start:
+        raise RuntimeError("Rentang waktunya nggak valid. Waktu akhir harus setelah waktu mulai.")
+    media_duration = await probe_duration(source)
+    if start >= media_duration:
+        raise RuntimeError(f"Waktu mulai melewati durasi video ({media_duration:.1f} detik).")
+    if end > media_duration + 0.5:
+        raise RuntimeError(f"Waktu akhir melewati durasi video ({media_duration:.1f} detik).")
+    duration = end - start
+    await run_command(
+        FFMPEG_BIN, "-y", "-ss", f"{start:.3f}", "-i", str(source),
+        "-t", f"{duration:.3f}", "-map", "0:v:0", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+        "-avoid_negative_ts", "make_zero", str(output), timeout=420,
+    )
+    if not output.exists() or output.stat().st_size == 0:
+        raise RuntimeError("Bagian video itu tidak ditemukan. Cek lagi rentang waktunya.")
+    if output.stat().st_size > MAX_DOWNLOAD_BYTES:
+        raise RuntimeError(f"Hasil crop lebih dari batas {MAX_DOWNLOAD_MB} MB.")
+
+
 async def send_success_message(message) -> None:
     await message.reply_text("Enjoy your sex, hihi :3")
 
@@ -438,6 +521,7 @@ async def send_converted(
     source: Path,
     folder: Path,
     with_sound: bool = True,
+    crop_range: tuple[float, float] | None = None,
 ) -> None:
     message = update.effective_message
 
@@ -463,6 +547,10 @@ async def send_converted(
         await send_success_message(message)
 
     elif mode == "bokep":
+        if crop_range is not None:
+            cropped = folder / "cropped.mp4"
+            await crop_mp4(source, cropped, crop_range[0], crop_range[1])
+            source = cropped
         if source.suffix.lower() != ".mp4":
             raise RuntimeError("Hasil unduhannya belum berupa MP4.")
         with source.open("rb") as media:
@@ -505,6 +593,7 @@ async def process_conversion(
     mode: str,
     source_getter,
     with_sound: bool = True,
+    crop_range: tuple[float, float] | None = None,
 ) -> None:
     message = update.effective_message
     status = {
@@ -519,7 +608,7 @@ async def process_conversion(
         with tempfile.TemporaryDirectory(prefix="allmymedias_") as temporary:
             folder = Path(temporary)
             source = await source_getter(folder)
-            await send_converted(update, mode, source, folder, with_sound)
+            await send_converted(update, mode, source, folder, with_sound, crop_range)
     except Exception as error:
         logger.exception("Media processing failed")
         await message.reply_text(f"Oops, that didn't work, bb. {error}")
@@ -533,6 +622,30 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     mode = context.user_data.get("mode")
     text = (message.text or message.caption or "").strip()
 
+    if context.user_data.get("bokep_waiting_range"):
+        try:
+            if "-" not in text:
+                raise ValueError("Pakai format START-END, misalnya 00:30-01:45 atau 45-105 (detik).")
+            start_text, end_text = text.split("-", 1)
+            start_time = parse_timestamp(start_text)
+            end_time = parse_timestamp(end_text)
+            if end_time <= start_time:
+                raise ValueError("Waktu akhir harus lebih besar daripada waktu mulai.")
+            url = context.user_data.pop("bokep_url", None)
+            context.user_data.pop("bokep_waiting_range", None)
+            if not url:
+                raise ValueError("Link-nya hilang. Mulai lagi lewat /bokep, ya bb.")
+            quality = context.user_data.pop("bokep_quality", "best")
+            async def crop_url_getter(folder: Path) -> Path:
+                return await download_from_url(url, folder, quality)
+            await process_conversion(update, "bokep", crop_url_getter, crop_range=(start_time, end_time))
+        except ValueError as error:
+            await message.reply_text(
+                f"Format waktunya belum pas, bb. {error}\n\n"
+                "Contoh: 00:30-01:45 (menit:detik) atau 45-105 (detik). Coba lagi, ya."
+            )
+        return
+
     if text and is_http_url(text):
         if not mode:
             await message.reply_text("Pilih dulu servicenya, bb. Ketik /start, ya. :p")
@@ -541,6 +654,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             await message.reply_text(
                 "For Blur, send or forward the media directly to me, darling. "
                 "External links aren't supported here."
+            )
+            return
+
+        if mode == "bokep":
+            context.user_data["bokep_url"] = text
+            await message.reply_text(
+                "Pick your MP4 resolution first, bb. ❤️",
+                reply_markup=bokep_quality_keyboard(),
             )
             return
 
@@ -594,6 +715,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await message.reply_text("Pilih service lewat /start atau pakai /desah, /livesex, /motion, /blur, atau /bokep.")
 
 
+async def process_conversion_from_message(message, context, mode: str, source_getter) -> None:
+    status = "On it, bb. I'm fetching your MP4..."
+    await message.reply_text(status)
+    try:
+        with tempfile.TemporaryDirectory(prefix="allmymedias_") as temporary:
+            folder = Path(temporary)
+            source = await source_getter(folder)
+            if source.suffix.lower() != ".mp4":
+                raise RuntimeError("Hasil unduhannya belum berupa MP4.")
+            with source.open("rb") as media:
+                await message.reply_video(video=media, supports_streaming=True, caption="Here you go, bb. :p")
+            await message.reply_text("Enjoy your sex, hihi :3")
+    except Exception as error:
+        logger.exception("MP4 processing failed")
+        await message.reply_text(f"Oops, that didn't work, bb. {error}")
+
+
 async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
@@ -601,6 +739,45 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if action == "mode:help":
         await query.message.reply_text(HELP_TEXT, parse_mode="Markdown")
+        return
+
+    if action.startswith("bokepq:"):
+        quality = action.split(":", 1)[1]
+        if not context.user_data.get("bokep_url"):
+            await query.message.reply_text("Link-nya sudah nggak tersimpan, bb. Kirim lagi lewat /bokep, ya.")
+            return
+        context.user_data["bokep_quality"] = quality
+        label = {"360": "360p", "480": "480p", "720": "720p", "best": "Best Available"}.get(quality, "Best Available")
+        await query.message.reply_text(
+            f"Lovely. Resolution: {label}. Now choose full video or crop a clip.",
+            reply_markup=bokep_keyboard(),
+        )
+        return
+
+    if action == "bokep:full":
+        url = context.user_data.pop("bokep_url", None)
+        if not url:
+            await query.message.reply_text("Link-nya sudah nggak tersimpan, bb. Kirim lagi lewat /bokep, ya.")
+            return
+        quality = context.user_data.pop("bokep_quality", "best")
+        async def full_url_getter(folder: Path) -> Path:
+            return await download_from_url(url, folder, quality)
+        await process_conversion_from_message(query.message, context, "bokep", full_url_getter)
+        return
+
+    if action == "bokep:crop":
+        if not context.user_data.get("bokep_url"):
+            await query.message.reply_text("Kirim link-nya lagi lewat /bokep, bb.")
+            return
+        context.user_data["bokep_waiting_range"] = True
+        await query.message.reply_text(
+            "Send the clip range in this format: START-END\n\n"
+            "Examples:\n"
+            "• 00:30-01:45 (from 30 seconds to 1 minute 45 seconds)\n"
+            "• 01:02:10-01:03:20 (hours:minutes:seconds)\n"
+            "• 45-105 (seconds)\n\n"
+            "The end time must be later than the start time, bb. ❤️"
+        )
         return
 
     if action.startswith("livesex:"):
@@ -622,6 +799,9 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def select_mode_from_callback(query, context, mode: str) -> None:
     context.user_data["mode"] = mode
     context.user_data.pop("livesex_audio", None)
+    context.user_data.pop("bokep_url", None)
+    context.user_data.pop("bokep_waiting_range", None)
+    context.user_data.pop("bokep_quality", None)
 
     prompts = {
         "desah": (
@@ -633,6 +813,7 @@ async def select_mode_from_callback(query, context, mode: str) -> None:
             "Feeling a bit too expressive? :p\n\n"
             "Send or forward your video, or drop a public link. "
             "I'll turn it into a lovely little circular Video Note.\n\n"
+            "Video Notes can be up to 60 seconds. If it fails, make sure your video is no longer than 60 seconds.\n\n"
             "How would you like it, darling?"
         ),
         "motion": (
@@ -649,8 +830,8 @@ async def select_mode_from_callback(query, context, mode: str) -> None:
             "OHH, now we're talking. :p\n\n"
             "Kirim atau forward link bokepnya dulu, bb. Kalau dari X, lebih bagus lagi!\n\n"
             "Make sure the account is public, yaa. No private accounts, no login-required "
-            "links, and no inaccessible posts. Kalau link-nya bisa dibaca, cusss langsung "
-            "aku ambilin videonya dalam format MP4 buat kamu."
+            "links, and no inaccessible posts. Setelah link dikirim, kamu bisa pilih resolusi, "
+            "download full video, atau crop bagian tertentu menjadi MP4."
         ),
     }
 
@@ -673,7 +854,7 @@ def main() -> None:
     application.add_handler(CommandHandler("motion", motion_command))
     application.add_handler(CommandHandler("blur", blur_command))
     application.add_handler(CommandHandler("bokep", bokep_command))
-    application.add_handler(CallbackQueryHandler(button_handler, pattern=r"^(mode:|livesex:)"))
+    application.add_handler(CallbackQueryHandler(button_handler, pattern=r"^(mode:|livesex:|bokep:|bokepq:)"))
     application.add_handler(
         MessageHandler(
             (

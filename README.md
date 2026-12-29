@@ -1,11 +1,11 @@
-# MyMedias Bot
+# All My Medias Bot — V5
 
-Public Telegram media spoiler and converter bot (stritchly for roleplay purposes).
+Public Telegram media spoiler and converter bot.
 
 ## Features
-- `/bokep`: download supported public video URLs as MP4.
+- `/bokep`: download supported public video URLs as MP4 with selectable 360p, 480p, 720p, or best-available quality, either full-length or cropped using a user-selected start and end time.
 - `/desah`: convert uploaded audio/video or supported public URLs to OGG/OPUS Voice Notes.
-- `/livesex`: convert uploaded videos or supported public URLs to circular Video Notes, with a With Sound / Mute choice.
+- `/livesex`: convert uploaded videos or supported public URLs to circular Video Notes (maximum 60 seconds), with a With Sound / Mute choice.
 - `/motion`: convert uploaded videos or supported public URLs to GIF.
 - `/blur`: apply Telegram's native spoiler effect to photos, videos, and animations.
 - `/start` and `/menu`: interactive inline menu.
@@ -30,3 +30,6 @@ Public Telegram media spoiler and converter bot (stritchly for roleplay purposes
 - Telegram Bot API file-size and media constraints apply. App-side limits do not override Telegram's limits.
 - This bot does not bypass logins, paywalls, DRM, private-account restrictions, or other access controls.
 - Users should only process media they own or have permission to download and share. Intimate content is for consenting adults only.
+
+## MP4 crop input
+After sending a supported public video URL in `/bokep`, choose the resolution (360p, 480p, 720p, or Best Available), then choose **Full Video** or **Crop a Clip**. For cropping, send `START-END`, for example `00:30-01:45` (minutes:seconds), `01:02:10-01:03:20` (hours:minutes:seconds), or `45-105` (seconds). The bot checks the selected range against the source duration and exports the selected segment as MP4.
