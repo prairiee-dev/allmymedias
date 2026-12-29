@@ -24,6 +24,10 @@ logging.basicConfig(
     level=logging.INFO,
 )
 logger = logging.getLogger("allmymediasbot")
+BUILD_VERSION = "5.4-X-ROUTING"
+# Telegram API URLs contain the bot token; never print request URLs to Railway logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 MAX_DOWNLOAD_MB = int(os.environ.get("MAX_DOWNLOAD_MB", "100"))
@@ -434,7 +438,7 @@ async def download_x_via_fx(url: str, folder: Path, quality: str) -> Path:
     api_url = f"https://api.fxtwitter.com/2/status/{post_id}"
     timeout = httpx.Timeout(30.0, connect=15.0)
     async with httpx.AsyncClient(follow_redirects=True, timeout=timeout, headers={
-        "User-Agent": "AllMyMediasBot/5.3 (+https://x.com/)",
+        "User-Agent": "AllMyMediasBot/5.4 (+https://x.com/)",
         "Accept": "application/json",
     }) as client:
         response = await client.get(api_url)
@@ -1047,7 +1051,7 @@ def main() -> None:
         )
     )
 
-    logger.info("All My Medias Bot is starting.")
+    logger.info("All My Medias Bot build=%s is starting.", BUILD_VERSION)
     application.run_polling()
 
 

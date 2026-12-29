@@ -57,3 +57,16 @@ Temporary media is stored in temporary directories and removed after processing.
 - Direct X media extraction prefers MP4 variants; HLS or unusual streams fall through to gallery-dl/yt-dlp.
 - Crop happens after the source media is downloaded.
 - Only download and share content you own or are authorized to access. The bot does not bypass authentication, privacy settings, DRM, or access controls.
+
+
+## V5.4 deployment verification
+
+On startup, Railway Logs must show:
+`All My Medias Bot build=5.4-X-ROUTING is starting.`
+
+When an X URL is processed, logs should show attempts through FxTwitter and
+gallery-dl before the yt-dlp fallback if earlier extractors fail. HTTP request
+URLs are suppressed so Telegram bot tokens are not printed in routine logs.
+
+Keep exactly one Railway replica/instance running for Telegram long polling.
+Set `BOT_TOKEN` in Railway Variables; do not put the token in source files.
