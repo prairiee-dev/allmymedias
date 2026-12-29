@@ -1,6 +1,6 @@
-# All My Medias Bot — V5
+# MyMedias Bot
 
-Public Telegram media spoiler and converter bot.
+Public Telegram media spoiler and converter bot (strictly for roleplay purposes).
 
 ## Features
 - `/bokep`: download supported public video URLs as MP4 with selectable 360p, 480p, 720p, or best-available quality, either full-length or cropped using a user-selected start and end time.
