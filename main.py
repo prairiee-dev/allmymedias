@@ -373,7 +373,7 @@ async def download_telegram_file(message, folder: Path) -> Path:
 
     telegram_file = await message.get_bot().get_file(file_id)
     destination = folder / f"input{suffix}"
-    await telegram_file.download_to_drive(destination=destination)
+    await telegram_file.download_to_drive(custom_path=destination)
 
     if destination.stat().st_size > MAX_DOWNLOAD_BYTES:
         raise RuntimeError(f"File-nya lebih dari batas {MAX_DOWNLOAD_MB} MB.")
