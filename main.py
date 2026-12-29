@@ -24,23 +24,25 @@ if not BOT_TOKEN:
         "di Railway > Variables dengan nama BOT_TOKEN."
     )
 
+INTRODUCTION = (
+    "Because sending unsolicited visual evidence without a spoiler is simply "
+    "poor etiquette (horny but keep it fancy) :p\n\n"
+    "Your NSFW-friendly media censor. Blur your photos, videos, and GIFs "
+    "before sending them into the wild. Made for your spicy exchanges!\n\n"
+    "Lovingly developed and builth by @chavngmin.\n"
+    "GitHub: prairiee-dev (<3)\n\n"
+    "Selamat etot ❤️"
+)
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(
-        "Halo! Kirim atau forward foto, video, atau GIF ke chat ini. "
-        "Aku akan mengirim ulang medianya dengan efek spoiler.\n\n"
-        "Media diproses langsung menggunakan Telegram file_id, "
-        "jadi bot tidak perlu mengunduhnya ke perangkat."
-    )
+    await update.effective_message.reply_text(INTRODUCTION)
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
-        "Cara menggunakan:\n"
-        "1. Buka chat pribadi dengan bot.\n"
-        "2. Kirim atau forward foto, video, atau GIF.\n"
-        "3. Bot akan membalas dengan media yang sudah diberi spoiler.\n\n"
-        "Perintah: /start dan /help"
+        "Send or forward a photo, video, or GIF here. "
+        "I'll send it back with a spoiler overlay. :p"
     )
 
 
@@ -49,7 +51,6 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if message is None:
         return
 
-    # Reuse Telegram's file_id: no manual download or re-upload is needed.
     try:
         if message.photo:
             await message.reply_photo(
